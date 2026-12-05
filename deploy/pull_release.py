@@ -62,18 +62,47 @@ def asset_identity(asset: dict) -> str:
     )
 
 
-def download_asset(url: str, destination: Path) -> None:
-    """Download the release asset to destination over HTTPS.
-
-    Aliyun ECS often needs several minutes for githubusercontent transfers, so
-    the timeout is intentionally high and redirects are followed explicitly.
-    """
-    timeout_seconds = int(os.environ.get("AICHAT_DOWNLOAD_TIMEOUT", "600"))
+def download_once(url: str, destination: Path, timeout_seconds: int) -> None:
+    """Stream one download attempt to destination and fail on an empty body."""
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     with urllib.request.urlopen(request, timeout=timeout_seconds) as response, destination.open(
         "wb"
     ) as handle:
         shutil.copyfileobj(response, handle)
+    if destination.stat().st_size == 0:
+        raise RuntimeError("downloaded an empty release asset")
+
+
+def download_asset(url: str, destination: Path) -> None:
+    """Download the release asset, preferring an accelerator mirror.
+
+    Aliyun ECS routes to githubusercontent are unreliable: a direct attempt can
+    stall at zero bytes for minutes. Try each comma-separated
+    AICHAT_DOWNLOAD_MIRRORS prefix (it is prepended to the original URL) with
+    the long timeout first, then the direct GitHub URL with a short timeout.
+    """
+    mirror_timeout = int(os.environ.get("AICHAT_DOWNLOAD_TIMEOUT", "600"))
+    direct_timeout = int(os.environ.get("AICHAT_DIRECT_TIMEOUT", "45"))
+    mirrors = [
+        mirror.strip().rstrip("/") + "/"
+        for mirror in os.environ.get(
+            "AICHAT_DOWNLOAD_MIRRORS", "https://ghfast.top/"
+        ).split(",")
+        if mirror.strip()
+    ]
+    attempts = [(mirror + url, mirror_timeout) for mirror in mirrors] + [
+        (url, direct_timeout)
+    ]
+    last_error: Exception | None = None
+    for candidate, timeout_seconds in attempts:
+        try:
+            download_once(candidate, destination, timeout_seconds)
+            print(f"downloaded {candidate}")
+            return
+        except (OSError, RuntimeError, urllib.error.URLError) as exc:
+            last_error = exc
+            print(f"download failed from {candidate}: {exc}")
+    raise RuntimeError(f"every download source failed: {last_error}")
 
 
 def assert_safe_archive(archive: Path) -> None:

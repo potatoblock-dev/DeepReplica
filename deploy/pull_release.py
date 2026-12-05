@@ -108,14 +108,19 @@ def download_asset(url: str, destination: Path) -> None:
 def assert_safe_archive(archive: Path) -> None:
     """Reject archives that are not a root-level static site."""
     with tarfile.open(archive, "r:gz") as tar:
-        names = []
+        names = set()
         for member in tar.getmembers():
-            parts = Path(member.name).parts
-            if member.name.startswith("/") or ".." in parts:
+            name = member.name
+            while name.startswith("./"):
+                name = name[2:]
+            if not name:
+                continue
+            parts = Path(name).parts
+            if name.startswith("/") or ".." in parts:
                 raise RuntimeError(f"unsafe path in site archive: {member.name}")
             if not (member.isfile() or member.isdir()):
                 raise RuntimeError(f"unsupported member in site archive: {member.name}")
-            names.append(member.name)
+            names.add(name)
     if "index.html" not in names:
         raise RuntimeError("site archive has no index.html")
 

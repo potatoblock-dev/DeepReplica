@@ -1,4 +1,9 @@
-import { fetchUserBalance, pickBalance, type BalanceInfo } from "../api/balance";
+import {
+  fetchUserBalance,
+  pickBalance,
+  verifyApiKey,
+  type BalanceInfo,
+} from "../api/balance";
 import {
   streamChat,
   type ContentAnnotation,
@@ -109,6 +114,8 @@ type AppState = {
   contextUsageExpanded: boolean;
   /** Composer sampling params panel (mutually exclusive with context detail). */
   paramsPanelOpen: boolean;
+  /** True while the API settings form is verifying/saving a candidate key. */
+  settingsSaving: boolean;
   /** Delete-all confirm: 0 closed, 1 first warn, 2 final confirm. */
   deleteAllStep: 0 | 1 | 2;
   /** True while wipe + recreate runs after final confirm. */
@@ -270,6 +277,7 @@ export async function mountApp(root: HTMLElement): Promise<void> {
     lastPromptTokens: null,
     contextUsageExpanded: false,
     paramsPanelOpen: false,
+    settingsSaving: false,
     deleteAllStep: 0,
     deleteAllBusy: false,
   };
@@ -769,9 +777,10 @@ export async function mountApp(root: HTMLElement): Promise<void> {
         <div class="settings-stack" data-role="settings-panel">
           <header class="settings-page-head">
             <h2>API</h2>
-            <p>对话只保存在本机，没有应用服务器。密钥经加密后写入 IndexedDB。</p>
+            <p>对话只保存在本机，没有应用服务器。密钥经加密后写入 IndexedDB，保存前会先校验有效性。</p>
           </header>
           <div class="settings-cells">
+            <p class="settings-form-error" data-role="settings-form-error" hidden></p>
             <div class="settings-cell">
               <div class="settings-cell-label">API Key</div>
               <div class="settings-pill-field">
@@ -804,7 +813,12 @@ export async function mountApp(root: HTMLElement): Promise<void> {
               </div>
               <div class="settings-cell-actions">
                 <button type="button" class="settings-btn settings-btn-danger" data-action="clear-key">清除密钥</button>
-                <button type="button" class="settings-btn settings-btn-primary" data-action="save-settings">保存</button>
+                <button
+                  type="button"
+                  class="settings-btn settings-btn-primary"
+                  data-action="save-settings"
+                  ${state.settingsSaving ? "disabled" : ""}
+                >${state.settingsSaving ? "校验中…" : "保存"}</button>
               </div>
             </div>
           </div>
@@ -1760,25 +1774,85 @@ export async function mountApp(root: HTMLElement): Promise<void> {
       state.keyPresent = false;
       state.status = "已清除 API key";
       state.error = "";
+      const formError = root.querySelector<HTMLElement>('[data-role="settings-form-error"]');
+      if (formError) {
+        formError.textContent = "";
+        formError.hidden = true;
+      }
       render();
       return;
     }
     if (action === "save-settings") {
-      const panel = root.querySelector('[data-role="settings-panel"]');
+      if (state.settingsSaving) {
+        return;
+      }
+      const panel = root.querySelector<HTMLElement>('[data-role="settings-panel"]');
       const keyInput = panel?.querySelector<HTMLInputElement>('input[name="apiKey"]');
       const baseInput = panel?.querySelector<HTMLInputElement>('input[name="apiBase"]');
-      const nextBase = baseInput?.value.trim() || state.settings.apiBase;
-      state.settings = {
-        ...state.settings,
-        apiBase: nextBase.replace(/\/$/, ""),
+      const saveBtn = panel?.querySelector<HTMLButtonElement>('[data-action="save-settings"]');
+      const formError = panel?.querySelector<HTMLElement>('[data-role="settings-form-error"]');
+      const rawKey = keyInput?.value.trim() ?? "";
+      const nextBase = (baseInput?.value.trim() || state.settings.apiBase).replace(/\/$/, "");
+
+      /** Shows/clears the inline API-form error without rebuilding the panel. */
+      const showFormError = (message: string): void => {
+        if (!formError) {
+          return;
+        }
+        formError.textContent = message;
+        formError.hidden = !message;
       };
+
+      showFormError("");
+      if (!/^https?:\/\/\S+$/i.test(nextBase)) {
+        showFormError("API 根地址需以 http:// 或 https:// 开头");
+        return;
+      }
+      if (rawKey && rawKey.length < 8) {
+        showFormError("API Key 长度异常，请检查是否粘贴完整");
+        return;
+      }
+
+      // Verify a newly entered key first; never persist an unusable credential.
+      if (rawKey) {
+        state.settingsSaving = true;
+        state.status = "正在校验 API Key…";
+        state.error = "";
+        if (saveBtn) {
+          saveBtn.disabled = true;
+          saveBtn.textContent = "校验中…";
+        }
+        const check = await verifyApiKey(nextBase, rawKey);
+        if (!check.ok) {
+          state.settingsSaving = false;
+          state.status = "";
+          state.error = check.message;
+          if (saveBtn) {
+            saveBtn.disabled = false;
+            saveBtn.textContent = "保存";
+          }
+          showFormError(check.message);
+          const statusLine = root.querySelector<HTMLElement>(".status-line");
+          if (statusLine) {
+            statusLine.textContent = check.message;
+            statusLine.classList.add("error");
+          }
+          return;
+        }
+      }
+
+      state.settings = { ...state.settings, apiBase: nextBase };
       await saveSettings(state.settings);
-      if (keyInput?.value.trim()) {
-        await saveApiKey(keyInput.value);
+      if (rawKey) {
+        await saveApiKey(rawKey);
         state.keyPresent = true;
       }
-      state.status = "设置已保存";
+      state.settingsSaving = false;
+      state.status = rawKey ? "设置已保存，API Key 校验通过" : "设置已保存";
       state.error = "";
+      if (keyInput) {
+        keyInput.value = "";
+      }
       render();
       return;
     }
@@ -1789,6 +1863,14 @@ export async function mountApp(root: HTMLElement): Promise<void> {
       state.status = "已停止";
       render();
     }
+  }
+
+  /** Rewrites raw stream failures into actionable guidance for the user. */
+  function describeStreamError(message: string): string {
+    if (/\b401\b/.test(message) || /authentication\s*fails/i.test(message)) {
+      return "API Key 无效或已失效（401）。请在「设置 → API」重新填写，保存前会自动校验。";
+    }
+    return message;
   }
 
   /** Ensures an API key is present before starting a stream. */
@@ -2161,7 +2243,7 @@ export async function mountApp(root: HTMLElement): Promise<void> {
         state.status = "已停止";
         interrupted = Boolean(content.trim());
       } else {
-        state.error = err instanceof Error ? err.message : String(err);
+        state.error = describeStreamError(err instanceof Error ? err.message : String(err));
         state.status = "";
         interrupted = false;
       }

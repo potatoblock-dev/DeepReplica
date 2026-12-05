@@ -2035,6 +2035,31 @@ html[data-theme="light"] .settings-nav-item.active {
   filter: brightness(1.06);
 }
 
+.settings-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.settings-btn-primary:disabled:hover {
+  filter: none;
+}
+
+/* Inline API-form validation message (sits above the cells). */
+.settings-form-error {
+  margin: 0 0 4px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(227, 93, 106, 0.4);
+  background: rgba(227, 93, 106, 0.1);
+  color: var(--danger);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.settings-form-error[hidden] {
+  display: none;
+}
+
 .settings-btn-danger {
   color: var(--danger);
   border-color: rgba(227, 93, 106, 0.45);

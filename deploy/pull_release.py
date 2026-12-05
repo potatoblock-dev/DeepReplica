@@ -63,9 +63,16 @@ def asset_identity(asset: dict) -> str:
 
 
 def download_asset(url: str, destination: Path) -> None:
-    """Download the release asset to destination over HTTPS."""
+    """Download the release asset to destination over HTTPS.
+
+    Aliyun ECS often needs several minutes for githubusercontent transfers, so
+    the timeout is intentionally high and redirects are followed explicitly.
+    """
+    timeout_seconds = int(os.environ.get("AICHAT_DOWNLOAD_TIMEOUT", "600"))
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(request, timeout=120) as response, destination.open("wb") as handle:
+    with urllib.request.urlopen(request, timeout=timeout_seconds) as response, destination.open(
+        "wb"
+    ) as handle:
         shutil.copyfileobj(response, handle)
 
 

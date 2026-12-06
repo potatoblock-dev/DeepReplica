@@ -3,6 +3,36 @@ import type { AppSettings } from "../store/settings";
 import type { Conversation } from "../store/conversations";
 import type { UsageAggregate, UsageRange } from "../store/usageLedger";
 
+/** Stream entry points returned by createStreamBridge (avoids reverse-importing app.ts). */
+export type StreamBridge = {
+  sendMessage(form: HTMLFormElement): Promise<void>;
+  regenerateAssistant(messageId: string): Promise<void>;
+  continueAssistant(messageId: string): Promise<void>;
+  editUserAndResend(messageId: string, content: string): Promise<void>;
+};
+
+/** Host surface for streaming helpers; abort stays owned by mountApp. */
+export type StreamHost = {
+  root: HTMLElement;
+  state: AppState;
+  thinkingOpen: Map<string, boolean>;
+  render(): void;
+  refreshList(): Promise<void>;
+  refreshContextUsagePanel(draft?: string): void;
+  describeStreamError(message: string): string;
+  requireApiKeyOrPrompt(): boolean;
+  setAbort(controller: AbortController | null): void;
+  abortStream(): void;
+};
+
+/** Host surface for bindEvents / handleAction domains. */
+export type ActionHost = StreamHost & {
+  refreshUsagePanel(): Promise<void>;
+  applyUsageRange(range: UsageRange): Promise<void>;
+  enterUsageSettingsTab(): Promise<void>;
+  stream: StreamBridge;
+};
+
 export type SettingsTab =
   | "api"
   | "prompts"

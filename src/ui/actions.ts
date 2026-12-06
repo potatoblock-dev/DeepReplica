@@ -1,0 +1,632 @@
+import {
+  createConversation,
+  deleteAllConversations,
+  deleteConversation,
+  findMessage,
+  renameConversation,
+  setActiveLeaf,
+  type Conversation,
+} from "../store/conversations";
+import {
+  normalizeTemperature,
+  saveSettings,
+} from "../store/settings";
+import type { ActionHost, SettingsTab } from "./appTypes";
+import { ensureCitationPopover } from "./citationPopover";
+import { formatTemperature } from "./composer";
+import { decodeCodeAttr } from "./markdown";
+import { resetMermaidTheme } from "./mermaidMount";
+import { SETTINGS_TAB_IDS } from "./settingsNav";
+import { saveSettingsAction } from "./settingsActions";
+import { ensureUsageChartTooltip } from "./usageChart";
+import { clearApiKey } from "../vault/keyVault";
+
+/** Wires click/form handlers and action domains for a mounted app host. */
+export function bindAppEvents(host: ActionHost): void {
+  /** Returns the currently selected conversation from the in-memory list. */
+  function activeConversation(): Conversation | null {
+    return host.state.conversations.find((c) => c.id === host.state.activeId) ?? null;
+  }
+
+  /** One-time click handler so the ring toggle survives local panel refreshes. */
+  function ensureContextToggleDelegation(): void {
+    if (host.root.dataset.ctxToggleDelegate === "1") {
+      return;
+    }
+    host.root.dataset.ctxToggleDelegate = "1";
+    host.root.addEventListener("click", (event) => {
+      const target = (event.target as HTMLElement | null)?.closest<HTMLElement>(
+        '[data-action="toggle-context-usage"]',
+      );
+      if (!target || !host.root.contains(target)) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      host.state.paramsPanelOpen = false;
+      host.state.contextUsageExpanded = !host.state.contextUsageExpanded;
+      host.render();
+    });
+  }
+
+  /** Copies code or message text to the clipboard and briefly flashes the button label. */
+  async function handleCopyClick(btn: HTMLElement): Promise<void> {
+    const action = btn.dataset.action;
+    let text = "";
+    try {
+      if (action === "copy-code") {
+        text = decodeCodeAttr(btn.dataset.code ?? "");
+      } else if (action === "copy-message" && btn.dataset.id) {
+        const conv = activeConversation();
+        const msg = conv ? findMessage(conv, btn.dataset.id) : undefined;
+        text = msg?.content ?? "";
+      }
+      if (!text) {
+        return;
+      }
+      await navigator.clipboard.writeText(text);
+      const label = btn.querySelector<HTMLElement>(".msg-action-label");
+      const previous = label?.textContent ?? btn.textContent ?? "复制";
+      if (label) {
+        label.textContent = "已复制";
+      } else {
+        btn.textContent = "已复制";
+      }
+      btn.classList.add("copied");
+      window.setTimeout(() => {
+        if (!btn.isConnected) {
+          return;
+        }
+        if (label?.isConnected) {
+          label.textContent = previous;
+        } else if (!btn.querySelector(".msg-action-icon")) {
+          btn.textContent = previous;
+        }
+        btn.classList.remove("copied");
+      }, 1200);
+    } catch {
+      host.state.error = "复制失败";
+      host.render();
+    }
+  }
+
+  /** One-time host.root click delegation so copy buttons survive stream paints. */
+  function ensureCopyDelegation(): void {
+    if (host.root.dataset.copyDelegate === "1") {
+      return;
+    }
+    host.root.dataset.copyDelegate = "1";
+    host.root.addEventListener("click", (event) => {
+      const target = (event.target as HTMLElement | null)?.closest<HTMLElement>(
+        '[data-action="copy-code"], [data-action="copy-message"]',
+      );
+      if (!target || !host.root.contains(target)) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      void handleCopyClick(target);
+    });
+  }
+
+  /**
+   * One-time change delegation for the usage time-range select.
+   * Avoids handleAction.preventDefault (which can break native selects)
+   * and survives full settings re-renders.
+   */
+  function ensureUsageRangeDelegation(): void {
+    if (host.root.dataset.usageRangeDelegate === "1") {
+      return;
+    }
+    host.root.dataset.usageRangeDelegate = "1";
+    host.root.addEventListener("change", (event) => {
+      const select = (event.target as HTMLElement | null)?.closest?.("select[data-role='usage-range']");
+      if (!(select instanceof HTMLSelectElement) || !host.root.contains(select)) {
+        return;
+      }
+      const value = select.value;
+      if (value === "today" || value === "7d" || value === "30d") {
+        void host.applyUsageRange(value);
+      }
+    });
+  }
+
+  /** Wires click and form handlers after each host.render. */
+  function bindEvents(): void {
+    ensureCopyDelegation();
+    ensureCitationPopover(host.root);
+    ensureUsageChartTooltip(host.root);
+    ensureUsageRangeDelegation();
+    ensureContextToggleDelegation();
+    if (host.state.deleteAllStep > 0) {
+      const onKey = (event: KeyboardEvent): void => {
+        if (event.key !== "Escape" || host.state.deleteAllBusy) {
+          return;
+        }
+        host.state.deleteAllStep = 0;
+        host.render();
+      };
+      window.addEventListener("keydown", onKey, { once: true });
+    }
+    host.root.querySelectorAll("[data-action]").forEach((el) => {
+      el.addEventListener("click", (event) => {
+        const target = event.currentTarget as HTMLElement;
+        const action = target.dataset.action;
+        if (
+          action === "copy-code" ||
+          action === "copy-message" ||
+          action === "toggle-context-usage"
+        ) {
+          return;
+        }
+        const id = target.dataset.id;
+        void handleAction(action, id, event, target);
+      });
+    });
+
+    host.root.querySelectorAll<HTMLButtonElement>(".conversation-item .title").forEach((btn) => {
+      btn.addEventListener("dblclick", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        const renameId = btn.dataset.renameId;
+        if (renameId && !host.state.streaming) {
+          host.state.renamingId = renameId;
+          host.render();
+        }
+      });
+    });
+
+    const renameInput = host.root.querySelector<HTMLInputElement>('[data-role="rename-input"]');
+    if (renameInput) {
+      renameInput.focus();
+      renameInput.select();
+      renameInput.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          void commitRename(renameInput.dataset.id, renameInput.value);
+        } else if (event.key === "Escape") {
+          event.preventDefault();
+          host.state.renamingId = null;
+          host.render();
+        }
+      });
+      renameInput.addEventListener("blur", () => {
+        void commitRename(renameInput.dataset.id, renameInput.value);
+      });
+    }
+
+    const editInput = host.root.querySelector<HTMLTextAreaElement>('[data-role="edit-user-input"]');
+    if (editInput) {
+      editInput.focus();
+      editInput.setSelectionRange(editInput.value.length, editInput.value.length);
+    }
+
+    const form = host.root.querySelector<HTMLFormElement>('[data-role="composer"]');
+    form?.addEventListener("submit", (event) => {
+      event.preventDefault();
+      void host.stream.sendMessage(form);
+    });
+
+    const textarea = form?.querySelector<HTMLTextAreaElement>("textarea");
+    textarea?.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.shiftKey) {
+        event.preventDefault();
+        void host.stream.sendMessage(form!);
+      }
+    });
+    textarea?.addEventListener("input", () => {
+      host.refreshContextUsagePanel(textarea.value);
+    });
+
+    const tempSlider = host.root.querySelector<HTMLInputElement>('[data-role="temperature-slider"]');
+    const tempInput = host.root.querySelector<HTMLInputElement>('[data-role="temperature-input"]');
+    /** Keeps slider and number field in sync without a full shell re-host.render. */
+    const syncTemperatureControls = (value: number): void => {
+      const text = formatTemperature(value);
+      if (tempSlider) {
+        tempSlider.value = text;
+      }
+      if (tempInput) {
+        tempInput.value = text;
+      }
+    };
+    /** Applies a custom temperature; optionally persists to IndexedDB. */
+    const applyTemperatureValue = async (raw: unknown, persist: boolean): Promise<void> => {
+      if (host.state.settings.temperatureUseDefault) {
+        return;
+      }
+      const next = normalizeTemperature(raw);
+      host.state.settings = { ...host.state.settings, temperature: next };
+      syncTemperatureControls(next);
+      if (persist) {
+        await saveSettings(host.state.settings);
+      }
+    };
+    tempSlider?.addEventListener("input", () => {
+      void applyTemperatureValue(tempSlider.value, false);
+    });
+    tempSlider?.addEventListener("change", () => {
+      void applyTemperatureValue(tempSlider.value, true);
+    });
+    tempInput?.addEventListener("change", () => {
+      void applyTemperatureValue(tempInput.value, true);
+    });
+    tempInput?.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        void applyTemperatureValue(tempInput.value, true);
+      }
+    });
+
+    host.root.querySelectorAll<HTMLDetailsElement>('[data-role="thinking"]').forEach((details) => {
+      details.addEventListener("toggle", () => {
+        const messageId = details.closest<HTMLElement>("[data-message-id]")?.dataset.messageId;
+        if (messageId) {
+          host.thinkingOpen.set(messageId, details.open);
+        }
+      });
+    });
+  }
+
+  /** Persists a sidebar rename, or cancels when the title is unchanged empty after trim rules. */
+  async function commitRename(conversationId: string | undefined, title: string): Promise<void> {
+    if (!conversationId || host.state.renamingId !== conversationId) {
+      return;
+    }
+    host.state.renamingId = null;
+    try {
+      await renameConversation(conversationId, title);
+      await host.refreshList();
+    } catch (err) {
+      host.state.error = err instanceof Error ? err.message : String(err);
+    }
+    host.render();
+  }
+
+  /** Handles sidebar and history button actions. */
+  async function handleSidebarAction(
+    action: string,
+    id: string | undefined,
+    event: Event,
+    el?: HTMLElement,
+  ): Promise<void> {
+    if (action === "open-history") {
+        host.state.sidebarOpen = true;
+        host.state.sidebarCollapsed = false;
+        host.render();
+        return;
+      }
+    if (action === "close-history") {
+        host.state.sidebarOpen = false;
+        host.render();
+        return;
+      }
+    if (action === "new") {
+        const created = await createConversation();
+        host.state.activeId = created.id;
+        host.state.sidebarOpen = false;
+        host.state.error = "";
+        host.state.status = "";
+        host.state.editingMessageId = null;
+        await host.refreshList();
+        host.render();
+        return;
+      }
+    if (action === "select" && id) {
+        host.state.activeId = id;
+        host.state.sidebarOpen = false;
+        host.state.error = "";
+        host.state.status = "";
+        host.state.editingMessageId = null;
+        host.render();
+        return;
+      }
+    if (action === "delete" && id) {
+        await deleteConversation(id);
+        if (host.state.activeId === id) {
+          host.state.activeId = null;
+        }
+        if (host.state.renamingId === id) {
+          host.state.renamingId = null;
+        }
+        await host.refreshList();
+        if (!host.state.activeId) {
+          const created = await createConversation();
+          host.state.activeId = created.id;
+          await host.refreshList();
+        }
+        host.render();
+        return;
+      }
+    if (action === "delete-all-open") {
+        host.state.deleteAllStep = 1;
+        host.state.deleteAllBusy = false;
+        host.render();
+        return;
+      }
+    if (action === "delete-all-dismiss") {
+        if (host.state.deleteAllBusy || event.target !== el) {
+          return;
+        }
+        host.state.deleteAllStep = 0;
+        host.render();
+        return;
+      }
+    if (action === "delete-all-cancel") {
+        if (host.state.deleteAllBusy) {
+          return;
+        }
+        host.state.deleteAllStep = 0;
+        host.render();
+        return;
+      }
+    if (action === "delete-all-continue") {
+        if (host.state.deleteAllBusy) {
+          return;
+        }
+        host.state.deleteAllStep = 2;
+        host.render();
+        return;
+      }
+    if (action === "delete-all-confirm") {
+        if (host.state.deleteAllBusy) {
+          return;
+        }
+        host.state.deleteAllBusy = true;
+        host.render();
+        host.abortStream();
+        host.state.streaming = false;
+        try {
+          await deleteAllConversations();
+          host.state.activeId = null;
+          host.state.renamingId = null;
+          host.state.editingMessageId = null;
+          host.thinkingOpen.clear();
+          const created = await createConversation();
+          host.state.activeId = created.id;
+          host.state.status = "已删除全部对话";
+          host.state.error = "";
+          host.state.deleteAllStep = 0;
+          await host.refreshList();
+        } catch (err) {
+          host.state.error = err instanceof Error ? err.message : "删除全部对话失败";
+          host.state.status = "";
+        } finally {
+          host.state.deleteAllBusy = false;
+          host.render();
+        }
+        return;
+      }
+      if ((action === "branch-prev" || action === "branch-next") && id) {
+        if (host.state.streaming || !host.state.activeId) {
+          return;
+        }
+        const target = el?.dataset.target;
+        if (!target) {
+          return;
+        }
+        await setActiveLeaf(host.state.activeId, target);
+        await host.refreshList();
+        host.render();
+        return;
+      }
+  }
+
+  /** Handles composer chip / params / stop actions. */
+  async function handleComposerAction(
+    action: string,
+    id: string | undefined,
+    event: Event,
+    el?: HTMLElement,
+  ): Promise<void> {
+    if (action === "toggle-thinking") {
+        host.state.settings.thinkingEnabled = !host.state.settings.thinkingEnabled;
+        await saveSettings(host.state.settings);
+        host.render();
+        return;
+      }
+    if (action === "toggle-web-search") {
+        host.state.settings.webSearchEnabled = !host.state.settings.webSearchEnabled;
+        await saveSettings(host.state.settings);
+        host.render();
+        return;
+      }
+    if (action === "toggle-params") {
+        if (host.state.paramsPanelOpen) {
+          host.state.paramsPanelOpen = false;
+        } else {
+          host.state.contextUsageExpanded = false;
+          host.state.paramsPanelOpen = true;
+        }
+        host.render();
+        return;
+      }
+    if (action === "close-params") {
+        host.state.paramsPanelOpen = false;
+        host.render();
+        return;
+      }
+    if (action === "toggle-temperature-default") {
+        // Thinking mode ignores temperature, so the default checkbox stays locked.
+        if (host.state.settings.thinkingEnabled) {
+          return;
+        }
+        host.state.settings = {
+          ...host.state.settings,
+          temperatureUseDefault: !host.state.settings.temperatureUseDefault,
+        };
+        await saveSettings(host.state.settings);
+        host.render();
+        return;
+      }
+    if (action === "stop") {
+        host.abortStream();
+        host.state.streaming = false;
+        host.state.status = "已停止";
+        host.render();
+      }
+  }
+
+  /** Handles message edit / regenerate / continue actions. */
+  async function handleMessageAction(
+    action: string,
+    id: string | undefined,
+    event: Event,
+    el?: HTMLElement,
+  ): Promise<void> {
+    if (action === "edit-user" && id) {
+        if (host.state.streaming) {
+          return;
+        }
+        host.state.editingMessageId = id;
+        host.render();
+        return;
+      }
+    if (action === "cancel-edit-user") {
+        host.state.editingMessageId = null;
+        host.render();
+        return;
+      }
+    if (action === "save-edit-user" && id) {
+        const input = host.root.querySelector<HTMLTextAreaElement>(
+          `[data-role="edit-user-input"][data-id="${id}"]`,
+        );
+        const nextContent = input?.value.trim() ?? "";
+        if (!nextContent) {
+          return;
+        }
+        await host.stream.editUserAndResend(id, nextContent);
+        return;
+      }
+    if (action === "regenerate" && id) {
+        await host.stream.regenerateAssistant(id);
+        return;
+      }
+    if (action === "continue" && id) {
+        await host.stream.continueAssistant(id);
+        return;
+      }
+  }
+
+  /** Handles settings navigation and form actions. */
+  async function handleSettingsAction(
+    action: string,
+    id: string | undefined,
+    event: Event,
+    el?: HTMLElement,
+  ): Promise<void> {
+    if (action === "open-settings") {
+        host.state.settingsOpen = true;
+        host.state.settingsTab = "api";
+        host.state.settingsDrillIn = false;
+        host.state.sidebarOpen = false;
+        host.state.error = "";
+        host.state.status = "";
+        host.render();
+        return;
+      }
+    if (action === "close-settings") {
+        host.state.settingsOpen = false;
+        host.state.settingsDrillIn = false;
+        host.state.error = "";
+        host.state.status = "";
+        host.render();
+        return;
+      }
+    if (action === "settings-menu") {
+        host.state.settingsDrillIn = false;
+        host.state.error = "";
+        host.state.status = "";
+        host.render();
+        return;
+      }
+    if (action === "settings-tab" && id && SETTINGS_TAB_IDS.has(id as SettingsTab)) {
+        if (id === "usage") {
+          await host.enterUsageSettingsTab();
+          return;
+        }
+        host.state.settingsTab = id as SettingsTab;
+        host.state.settingsDrillIn = true;
+        host.state.error = "";
+        host.state.status = "";
+        host.render();
+        return;
+      }
+    if (action === "prompts-pane" && id) {
+        if (id === "skill" || id === "rule") {
+          host.state.promptsPane = id;
+          host.render();
+        }
+        return;
+      }
+    if (action === "refresh-usage") {
+        await host.refreshUsagePanel();
+        return;
+      }
+    if (action === "font-scale" && id) {
+        if (id === "sm" || id === "md" || id === "lg") {
+          host.state.settings = { ...host.state.settings, fontScale: id };
+          await saveSettings(host.state.settings);
+          host.render();
+        }
+        return;
+      }
+    if (action === "theme-mode" && id) {
+        if (id === "light" || id === "dark" || id === "system") {
+          host.state.settings = { ...host.state.settings, theme: id };
+          await saveSettings(host.state.settings);
+          resetMermaidTheme();
+          host.render();
+        }
+        return;
+      }
+    if (action === "toggle-auto-collapse") {
+        host.state.settings = {
+          ...host.state.settings,
+          autoCollapseThinking: !host.state.settings.autoCollapseThinking,
+        };
+        await saveSettings(host.state.settings);
+        host.render();
+        return;
+      }
+    if (action === "clear-key") {
+        await clearApiKey();
+        host.state.keyPresent = false;
+        host.state.status = "已清除 API key";
+        host.state.error = "";
+        const formError = host.root.querySelector<HTMLElement>('[data-role="settings-form-error"]');
+        if (formError) {
+          formError.textContent = "";
+          formError.hidden = true;
+        }
+        host.render();
+        return;
+      }
+    if (action === "save-settings") {
+      await saveSettingsAction(host);
+      return;
+    }
+  }
+
+  /** Dispatches a data-action click to the matching domain handler. */
+  async function handleAction(
+    action: string | undefined,
+    id: string | undefined,
+    event: Event,
+    el?: HTMLElement,
+  ): Promise<void> {
+    if (!action) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+
+    await handleSidebarAction(action, id, event, el);
+    await handleComposerAction(action, id, event, el);
+    await handleMessageAction(action, id, event, el);
+    await handleSettingsAction(action, id, event, el);
+  }
+
+
+  bindEvents();
+}

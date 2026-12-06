@@ -1,9 +1,11 @@
+import { uploadFile } from "../api/files";
 import {
   streamChat,
   type ContentAnnotation,
   type ServerToolCall,
   type ServerToolStep,
   type StreamChatMessage,
+  type StreamContentPart,
 } from "../api/streamChat";
 import {
   appendChildMessage,
@@ -17,10 +19,16 @@ import {
   updateAssistant,
   type ChatMessage,
   type Conversation,
+  type MessageAttachment,
 } from "../store/conversations";
 import { normalizeTemperature } from "../store/settings";
 import { recordUsage } from "../store/usageLedger";
 import type { StreamBridge, StreamHost } from "./appTypes";
+import {
+  buildImagePreviewDataUrl,
+  revokePendingPreviews,
+  type PendingAttachment,
+} from "./attachments";
 import { mountMermaid } from "./mermaidMount";
 import {
   flattenToolCalls,
@@ -56,9 +64,24 @@ type PaintPayload = {
 
 /** Creates send/regenerate/continue/edit stream entry points bound to a mount host. */
 export function createStreamBridge(host: StreamHost): StreamBridge {
+  /** True when a user message carries text and/or uploaded attachments. */
+  function userHasPayload(m: ChatMessage): boolean {
+    return Boolean(m.content.trim()) || Boolean(m.attachments?.length);
+  }
+
   /** Maps an active-path ChatMessage to a StreamChatMessage row. */
   function toStreamMessage(m: ChatMessage, prefix = false): StreamChatMessage {
     if (m.role === "user") {
+      if (m.attachments?.length) {
+        const parts: StreamContentPart[] = [];
+        if (m.content.trim()) {
+          parts.push({ type: "text", text: m.content });
+        }
+        for (const att of m.attachments) {
+          parts.push({ type: "file", file_id: att.fileId });
+        }
+        return { role: "user", content: parts };
+      }
       return { role: "user", content: m.content };
     }
     const row: StreamChatMessage = {
@@ -92,7 +115,7 @@ export function createStreamBridge(host: StreamHost): StreamBridge {
       return path
         .filter(
           (m, index) =>
-            m.role === "user" ||
+            (m.role === "user" && userHasPayload(m)) ||
             m.content.trim().length > 0 ||
             m.serverToolCalls?.length ||
             index === path.length - 1,
@@ -101,18 +124,55 @@ export function createStreamBridge(host: StreamHost): StreamBridge {
     }
     const withoutTrailingEmpty = path.slice(0, -1);
     return withoutTrailingEmpty
-      .filter((m) => m.role === "user" || m.content.trim().length > 0 || m.serverToolCalls?.length)
+      .filter(
+        (m) =>
+          (m.role === "user" && userHasPayload(m)) ||
+          m.content.trim().length > 0 ||
+          m.serverToolCalls?.length,
+      )
       .map((m) => toStreamMessage(m));
   }
 
-  /** Sends the composer text as a new user turn under the current leaf. */
+  /** Uploads draft files and returns persisted attachment metadata. */
+  async function uploadPendingAttachments(
+    pending: PendingAttachment[],
+    apiKey: string,
+    signal?: AbortSignal,
+  ): Promise<MessageAttachment[]> {
+    const uploaded: MessageAttachment[] = [];
+    for (const item of pending) {
+      const remote = await uploadFile({
+        apiBase: host.state.settings.apiBase,
+        apiKey,
+        file: item.file,
+        purpose: item.purpose,
+        signal,
+      });
+      const previewDataUrl =
+        item.kind === "image" ? await buildImagePreviewDataUrl(item.file) : undefined;
+      uploaded.push({
+        id: item.id,
+        name: item.file.name,
+        mime: item.file.type || "application/octet-stream",
+        size: item.file.size,
+        kind: item.kind,
+        fileId: remote.id,
+        purpose: item.purpose,
+        previewDataUrl,
+      });
+    }
+    return uploaded;
+  }
+
+  /** Sends the composer text / attachments as a new user turn under the current leaf. */
   async function sendMessage(form: HTMLFormElement): Promise<void> {
     if (host.state.streaming) {
       return;
     }
     const textarea = form.querySelector<HTMLTextAreaElement>('textarea[name="prompt"]');
     const prompt = textarea?.value.trim() ?? "";
-    if (!prompt) {
+    const pending = [...host.state.pendingAttachments];
+    if (!prompt && pending.length === 0) {
       return;
     }
     if (!host.requireApiKeyOrPrompt()) {
@@ -127,7 +187,49 @@ export function createStreamBridge(host: StreamHost): StreamBridge {
     if (textarea) {
       textarea.value = "";
     }
-    await appendMessage(conversationId, { role: "user", content: prompt });
+
+    let attachments: MessageAttachment[] | undefined;
+    if (pending.length > 0) {
+      host.state.status = "上传附件中…";
+      host.state.error = "";
+      host.state.streaming = true;
+      host.render();
+      const apiKey = await loadApiKey();
+      if (!apiKey) {
+        host.state.streaming = false;
+        host.state.keyPresent = false;
+        host.state.error = "无法读取 API key，请重新保存";
+        host.render();
+        return;
+      }
+      const uploadController = new AbortController();
+      host.setAbort(uploadController);
+      try {
+        attachments = await uploadPendingAttachments(pending, apiKey, uploadController.signal);
+      } catch (err) {
+        host.setAbort(null);
+        host.state.streaming = false;
+        if ((err as Error).name === "AbortError") {
+          host.state.status = "已停止";
+        } else {
+          host.state.error = host.describeStreamError(
+            err instanceof Error ? err.message : String(err),
+          );
+          host.state.status = "";
+        }
+        host.render();
+        return;
+      }
+      host.setAbort(null);
+      revokePendingPreviews(pending);
+      host.state.pendingAttachments = [];
+    }
+
+    await appendMessage(conversationId, {
+      role: "user",
+      content: prompt,
+      attachments,
+    });
     const assistantTurn = await appendMessage(conversationId, {
       role: "assistant",
       content: "",
@@ -228,11 +330,17 @@ export function createStreamBridge(host: StreamHost): StreamBridge {
     if (!target || target.role !== "user") {
       return;
     }
+    const nextContent = content.trim();
+    const attachments = target.attachments;
+    if (!nextContent && !attachments?.length) {
+      return;
+    }
     const conversationId = host.state.activeId;
     host.state.editingMessageId = null;
     await appendChildMessage(conversationId, target.parentId, {
       role: "user",
-      content,
+      content: nextContent,
+      attachments,
     });
     const assistantTurn = await appendMessage(conversationId, {
       role: "assistant",

@@ -3,6 +3,7 @@ import {
   type ChatMessage,
   type Conversation,
 } from "../store/conversations";
+import { renderMessageAttachments } from "./attachments";
 import { escapeHtml } from "./escape";
 import { copyIconSvg, regenerateIconSvg } from "./icons";
 import { renderAnnotatedContent, renderThinkingBlock } from "./thinking";
@@ -85,9 +86,11 @@ export function renderPathMessage(
   const branch = renderBranchSwitcher(conversation, message, opts.streaming);
 
   if (message.role === "user") {
+    const attachHtml = renderMessageAttachments(message.attachments);
     if (opts.editingMessageId === message.id) {
       return `<article class="message user editing" data-message-id="${message.id}">
           ${branch}
+          ${attachHtml}
           <textarea class="edit-user-input" data-role="edit-user-input" data-id="${message.id}" rows="3">${escapeHtml(message.content)}</textarea>
           <div class="message-actions">
             <button type="button" class="msg-action primary" data-action="save-edit-user" data-id="${message.id}">保存并发送</button>
@@ -95,9 +98,13 @@ export function renderPathMessage(
           </div>
         </article>`;
     }
+    const textHtml = message.content.trim()
+      ? `<div class="user-text">${escapeHtml(message.content)}</div>`
+      : "";
     return `<article class="message user" data-message-id="${message.id}">
         ${branch}
-        <div class="user-text">${escapeHtml(message.content)}</div>
+        ${attachHtml}
+        ${textHtml}
         ${renderUserActions(message, opts.streaming)}
       </article>`;
   }

@@ -43,6 +43,8 @@ EXPECTED = {
     "clear-key",
     "save-settings",
     "stop",
+    "pick-attachment",
+    "remove-attachment",
 }
 
 DELEGATED = {"copy-code", "copy-message", "toggle-context-usage"}

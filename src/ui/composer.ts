@@ -12,8 +12,14 @@ import {
   renderContextUsagePanel,
   type ContextUsageSnapshot,
 } from "./contextUsage";
+import {
+  ATTACHMENT_ACCEPT,
+  renderAttachmentStrip,
+  type PendingAttachment,
+} from "./attachments";
 import { escapeHtml } from "./escape";
 import {
+  attachIconSvg,
   paramsIconSvg,
   searchChipIconSvg,
   thinkChipIconSvg,
@@ -133,6 +139,7 @@ export function renderComposer(state: Pick<
   | "contextUsageExpanded"
   | "error"
   | "status"
+  | "pendingAttachments"
 > & { pathMessages: ChatMessage[] }): string {
   const aboveComposer = state.paramsPanelOpen
     ? renderParamsPanel(state.settings)
@@ -143,10 +150,15 @@ export function renderComposer(state: Pick<
         lastPromptTokens: state.lastPromptTokens,
         expanded: state.contextUsageExpanded,
       });
+  const attachStrip = renderAttachmentStrip(state.pendingAttachments, {
+    removable: true,
+    disabled: state.streaming,
+  });
   return `
       <div class="composer-stack">
         ${aboveComposer}
         <form class="composer-card" data-role="composer">
+          ${attachStrip}
           <textarea name="prompt" placeholder="请输入消息" ${state.streaming ? "disabled" : ""}></textarea>
           <div class="composer-toolbar">
             <div class="composer-tools">
@@ -170,6 +182,21 @@ export function renderComposer(state: Pick<
                     : "联网搜索"
                 }"
               >${searchChipIconSvg()}<span class="chip-label-full">联网搜索</span><span class="chip-label-short">联网</span></button>
+              <button
+                type="button"
+                class="chip"
+                data-action="pick-attachment"
+                ${state.streaming ? "disabled" : ""}
+                title="上传附件"
+                aria-label="上传附件"
+              >${attachIconSvg()}<span class="chip-label-full">附件</span><span class="chip-label-short">附件</span></button>
+              <input
+                type="file"
+                data-role="attach-input"
+                accept="${ATTACHMENT_ACCEPT}"
+                multiple
+                hidden
+              />
             </div>
             <div class="composer-actions">
               ${
@@ -193,3 +220,6 @@ export function renderComposer(state: Pick<
       </div>
     `;
 }
+
+/** Re-export for callers that stage draft files. */
+export type { PendingAttachment };

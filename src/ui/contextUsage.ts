@@ -40,9 +40,23 @@ export function estimateTokens(text: string): number {
   return Math.max(1, Math.ceil(n / 4));
 }
 
+/** Rough token stand-in for one attachment when estimating context usage. */
+function attachmentTokenPlaceholder(kind: string, size: number): string {
+  if (kind === "image") {
+    return "x".repeat(256 * 4);
+  }
+  const approx = Math.min(8_000, Math.max(64, Math.ceil(size / 16)));
+  return "x".repeat(approx * 4);
+}
+
 /** Serializes one chat message the way it contributes to the request payload size. */
 function messagePayloadText(message: ChatMessage): string {
   const parts = [message.role, message.content];
+  if (message.attachments?.length) {
+    for (const att of message.attachments) {
+      parts.push(att.name, attachmentTokenPlaceholder(att.kind, att.size));
+    }
+  }
   if (message.reasoningContent) {
     parts.push(message.reasoningContent);
   }

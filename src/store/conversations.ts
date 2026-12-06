@@ -8,12 +8,27 @@ export type ChatRole = "user" | "assistant" | "system";
 
 export type TitleSource = "default" | "api" | "manual";
 
+/** Persisted metadata for a file attached to a user message. */
+export type MessageAttachment = {
+  id: string;
+  name: string;
+  mime: string;
+  size: number;
+  kind: "image" | "text" | "document";
+  fileId: string;
+  purpose: "user_data" | "text_recognition";
+  /** Compressed data URL for image bubble preview after reload. */
+  previewDataUrl?: string;
+};
+
 export type ChatMessage = {
   id: string;
   role: ChatRole;
   content: string;
   /** Parent message id; `null` is a root. Legacy rows are backfilled on read. */
   parentId: string | null;
+  /** User-turn Files API attachments (omitted on legacy rows). */
+  attachments?: MessageAttachment[];
   reasoningContent?: string;
   /** Wall-clock ms when the first reasoning delta arrived. */
   reasoningStartedAt?: number;
@@ -267,6 +282,7 @@ export async function appendMessage(
     role: message.role,
     content: message.content,
     parentId,
+    attachments: message.attachments,
     reasoningContent: message.reasoningContent,
     reasoningStartedAt: message.reasoningStartedAt,
     reasoningEndedAt: message.reasoningEndedAt,
@@ -278,12 +294,14 @@ export async function appendMessage(
   conversation.messages.push(nextMessage);
   conversation.activeLeafId = nextMessage.id;
   conversation.updatedAt = Date.now();
-  if (
-    conversation.titleSource === "default" &&
-    nextMessage.role === "user" &&
-    nextMessage.content.trim()
-  ) {
-    conversation.title = nextMessage.content.trim().slice(0, 40);
+  if (conversation.titleSource === "default" && nextMessage.role === "user") {
+    const fromText = nextMessage.content.trim().slice(0, 40);
+    const fromFile = nextMessage.attachments?.[0]?.name?.slice(0, 40) ?? "";
+    if (fromText) {
+      conversation.title = fromText;
+    } else if (fromFile) {
+      conversation.title = fromFile;
+    }
   }
   await putConversation(conversation);
   return conversation;

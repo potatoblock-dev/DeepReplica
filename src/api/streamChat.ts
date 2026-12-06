@@ -1,6 +1,21 @@
+/** Text part of a multimodal user message. */
+export type StreamTextPart = {
+  type: "text";
+  text: string;
+};
+
+/** File part referencing a DeepSeek Files API upload. */
+export type StreamFilePart = {
+  type: "file";
+  file_id: string;
+};
+
+export type StreamContentPart = StreamTextPart | StreamFilePart;
+
 export type StreamChatMessage = {
   role: "system" | "user" | "assistant";
-  content: string;
+  /** Plain string for assistant/system; user may use multimodal parts. */
+  content: string | StreamContentPart[];
   reasoning_content?: string;
   server_tool_calls?: ServerToolStep[];
   /** Beta Chat Prefix Completion: continue from this assistant content. */

@@ -2,6 +2,7 @@ import type { BalanceInfo } from "../api/balance";
 import type { AppSettings } from "../store/settings";
 import type { Conversation } from "../store/conversations";
 import type { UsageAggregate, UsageRange } from "../store/usageLedger";
+import type { PendingAttachment } from "./attachments";
 
 /** Stream entry points returned by createStreamBridge (avoids reverse-importing app.ts). */
 export type StreamBridge = {
@@ -116,4 +117,6 @@ export type AppState = {
   deleteAllStep: 0 | 1 | 2;
   /** True while wipe + recreate runs after final confirm. */
   deleteAllBusy: boolean;
+  /** Composer draft attachments (File stays in memory until upload). */
+  pendingAttachments: PendingAttachment[];
 };

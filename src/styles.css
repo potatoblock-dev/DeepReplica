@@ -1446,6 +1446,117 @@ html[data-theme="light"] .ctx-legend-label {
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.28);
 }
 
+.attach-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-height: 120px;
+  overflow: auto;
+}
+
+.attach-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 220px;
+  padding: 6px 28px 6px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: rgba(127, 127, 127, 0.08);
+  font-size: 12px;
+  color: var(--text);
+}
+
+.attach-chip-image {
+  padding: 4px 28px 4px 4px;
+}
+
+.attach-chip-image img {
+  width: 44px;
+  height: 44px;
+  object-fit: cover;
+  border-radius: 6px;
+  display: block;
+}
+
+.attach-chip-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.attach-chip-name,
+.attach-chip-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attach-chip-size {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.attach-remove {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.attach-remove:hover {
+  color: var(--text);
+  background: rgba(127, 127, 127, 0.18);
+}
+
+.msg-attach-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.msg-attach-image img {
+  max-width: min(240px, 70vw);
+  max-height: 180px;
+  border-radius: 10px;
+  display: block;
+  object-fit: cover;
+}
+
+.msg-attach-file {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: rgba(127, 127, 127, 0.08);
+  font-size: 12px;
+  max-width: 240px;
+}
+
+.msg-attach-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.msg-attach-size {
+  color: var(--muted);
+  font-size: 11px;
+}
+
 .composer-card textarea {
   width: 100%;
   min-height: 56px;

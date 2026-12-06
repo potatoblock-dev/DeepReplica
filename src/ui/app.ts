@@ -57,6 +57,7 @@ export async function mountApp(root: HTMLElement): Promise<void> {
     settingsSaving: false,
     deleteAllStep: 0,
     deleteAllBusy: false,
+    pendingAttachments: [],
   };
 
   applyFontScale(state.settings.fontScale);

@@ -77,6 +77,7 @@ export function renderChatShell(
     contextUsageExpanded: state.contextUsageExpanded,
     error: state.error,
     status: state.status,
+    pendingAttachments: state.pendingAttachments,
     pathMessages: path,
   });
   return `

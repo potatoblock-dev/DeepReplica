@@ -12,6 +12,11 @@ import {
   saveSettings,
 } from "../store/settings";
 import type { ActionHost, SettingsTab } from "./appTypes";
+import {
+  createPendingAttachment,
+  MAX_PENDING_ATTACHMENTS,
+  revokePendingPreviews,
+} from "./attachments";
 import { ensureCitationPopover } from "./citationPopover";
 import { formatTemperature } from "./composer";
 import { decodeCodeAttr } from "./markdown";
@@ -218,6 +223,12 @@ export function bindAppEvents(host: ActionHost): void {
       host.refreshContextUsagePanel(textarea.value);
     });
 
+    const attachInput = host.root.querySelector<HTMLInputElement>('[data-role="attach-input"]');
+    attachInput?.addEventListener("change", () => {
+      void addPendingFiles(attachInput.files);
+      attachInput.value = "";
+    });
+
     const tempSlider = host.root.querySelector<HTMLInputElement>('[data-role="temperature-slider"]');
     const tempInput = host.root.querySelector<HTMLInputElement>('[data-role="temperature-input"]');
     /** Keeps slider and number field in sync without a full shell re-host.render. */
@@ -268,6 +279,39 @@ export function bindAppEvents(host: ActionHost): void {
     });
   }
 
+  /** Drops draft attachments and revokes any object URLs. */
+  function clearPendingAttachments(): void {
+    revokePendingPreviews(host.state.pendingAttachments);
+    host.state.pendingAttachments = [];
+  }
+
+  /** Stages selected files into pendingAttachments with soft limits and Chinese errors. */
+  async function addPendingFiles(fileList: FileList | null): Promise<void> {
+    if (!fileList?.length || host.state.streaming) {
+      return;
+    }
+    const next = [...host.state.pendingAttachments];
+    const errors: string[] = [];
+    for (const file of Array.from(fileList)) {
+      if (next.length >= MAX_PENDING_ATTACHMENTS) {
+        errors.push(`单次最多添加 ${MAX_PENDING_ATTACHMENTS} 个附件`);
+        break;
+      }
+      const created = await createPendingAttachment(file);
+      if (!created.ok) {
+        errors.push(created.error);
+        continue;
+      }
+      next.push(created.value);
+    }
+    host.state.pendingAttachments = next;
+    host.state.error = errors[0] ?? "";
+    if (!errors[0]) {
+      host.state.status = "";
+    }
+    host.render();
+  }
+
   /** Persists a sidebar rename, or cancels when the title is unchanged empty after trim rules. */
   async function commitRename(conversationId: string | undefined, title: string): Promise<void> {
     if (!conversationId || host.state.renamingId !== conversationId) {
@@ -308,6 +352,7 @@ export function bindAppEvents(host: ActionHost): void {
         host.state.error = "";
         host.state.status = "";
         host.state.editingMessageId = null;
+        clearPendingAttachments();
         await host.refreshList();
         host.render();
         return;
@@ -318,6 +363,7 @@ export function bindAppEvents(host: ActionHost): void {
         host.state.error = "";
         host.state.status = "";
         host.state.editingMessageId = null;
+        clearPendingAttachments();
         host.render();
         return;
       }
@@ -464,7 +510,24 @@ export function bindAppEvents(host: ActionHost): void {
         host.state.streaming = false;
         host.state.status = "已停止";
         host.render();
+        return;
       }
+    if (action === "pick-attachment") {
+      if (host.state.streaming) {
+        return;
+      }
+      host.root.querySelector<HTMLInputElement>('[data-role="attach-input"]')?.click();
+      return;
+    }
+    if (action === "remove-attachment" && id) {
+      const removed = host.state.pendingAttachments.find((a) => a.id === id);
+      if (removed?.previewUrl) {
+        URL.revokeObjectURL(removed.previewUrl);
+      }
+      host.state.pendingAttachments = host.state.pendingAttachments.filter((a) => a.id !== id);
+      host.render();
+      return;
+    }
   }
 
   /** Handles message edit / regenerate / continue actions. */

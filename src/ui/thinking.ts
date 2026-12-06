@@ -3,7 +3,10 @@ import type {
   ServerToolCall,
   ServerToolStep,
 } from "../api/streamChat";
+import { escapeHtml } from "./escape";
 import { renderLatexHtml, renderMessageHtml } from "./markdown";
+
+export { escapeHtml };
 
 export type ThinkingRenderInput = {
   reasoningContent?: string;
@@ -16,15 +19,6 @@ export type ThinkingRenderInput = {
   /** When false, the chain is collapsed. Default expanded while streaming. */
   expanded?: boolean;
 };
-
-/** Escapes text for safe HTML insertion. */
-export function escapeHtml(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
-}
 
 /** DeepSeek-style atom mark used on the thinking header. */
 function thinkingAtomIcon(): string {

@@ -1,0 +1,89 @@
+import type { BalanceInfo } from "../api/balance";
+import type { AppSettings } from "../store/settings";
+import type { Conversation } from "../store/conversations";
+import type { UsageAggregate, UsageRange } from "../store/usageLedger";
+
+export type SettingsTab =
+  | "api"
+  | "prompts"
+  | "usage"
+  | "chats"
+  | "language"
+  | "font"
+  | "personalization"
+  | "theme"
+  | "about";
+
+export type PromptsPane = "skill" | "rule";
+
+export type SettingsNavIcon =
+  | "key"
+  | "data"
+  | "chats"
+  | "prompts"
+  | "user"
+  | "theme"
+  | "globe"
+  | "type"
+  | "external"
+  | "info";
+
+export type SettingsNavTab = {
+  kind: "tab";
+  id: SettingsTab;
+  label: string;
+  icon: SettingsNavIcon;
+};
+
+export type SettingsNavLink = {
+  kind: "link";
+  label: string;
+  href: string;
+  icon: SettingsNavIcon;
+};
+
+export type SettingsNavItem = SettingsNavTab | SettingsNavLink;
+
+/** Mutable UI state owned by mountApp and shared via host objects. */
+export type AppState = {
+  conversations: Conversation[];
+  activeId: string | null;
+  settings: AppSettings;
+  keyPresent: boolean;
+  settingsOpen: boolean;
+  settingsTab: SettingsTab;
+  /**
+   * Mobile/portrait drill-in: false = category list only, true = category content.
+   * Desktop split view ignores this and always shows both panes.
+   */
+  settingsDrillIn: boolean;
+  /** Mobile-only Skill/Rule pane within the prompts settings page. */
+  promptsPane: PromptsPane;
+  usageRange: UsageRange;
+  usageAggregate: UsageAggregate | null;
+  balanceInfo: BalanceInfo | null;
+  balanceError: string;
+  usageBusy: boolean;
+  sidebarCollapsed: boolean;
+  /** Mobile-style conversation drawer over the main chat. */
+  sidebarOpen: boolean;
+  streaming: boolean;
+  status: string;
+  error: string;
+  /** Conversation id currently being renamed in the sidebar. */
+  renamingId: string | null;
+  /** User message id currently open in the inline editor. */
+  editingMessageId: string | null;
+  /** Last completed request's API prompt_tokens for calibration display. */
+  lastPromptTokens: number | null;
+  /** Whether the context-usage detail panel is expanded under the ring. */
+  contextUsageExpanded: boolean;
+  /** Composer sampling params panel (mutually exclusive with context detail). */
+  paramsPanelOpen: boolean;
+  /** True while the API settings form is verifying/saving a candidate key. */
+  settingsSaving: boolean;
+  /** Delete-all confirm: 0 closed, 1 first warn, 2 final confirm. */
+  deleteAllStep: 0 | 1 | 2;
+  /** True while wipe + recreate runs after final confirm. */
+  deleteAllBusy: boolean;
+};

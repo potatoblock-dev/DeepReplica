@@ -164,6 +164,19 @@ export function createStreamBridge(host: StreamHost): StreamBridge {
     return uploaded;
   }
 
+  /** Puts the unsent prompt back into the composer after a failed send attempt. */
+  function restorePromptDraft(prompt: string): void {
+    if (!prompt) {
+      return;
+    }
+    const textarea = host.root.querySelector<HTMLTextAreaElement>('textarea[name="prompt"]');
+    if (!textarea) {
+      return;
+    }
+    textarea.value = prompt;
+    host.refreshContextUsagePanel(prompt);
+  }
+
   /** Sends the composer text / attachments as a new user turn under the current leaf. */
   async function sendMessage(form: HTMLFormElement): Promise<void> {
     if (host.state.streaming) {
@@ -200,6 +213,7 @@ export function createStreamBridge(host: StreamHost): StreamBridge {
         host.state.keyPresent = false;
         host.state.error = "无法读取 API key，请重新保存";
         host.render();
+        restorePromptDraft(prompt);
         return;
       }
       const uploadController = new AbortController();
@@ -218,11 +232,15 @@ export function createStreamBridge(host: StreamHost): StreamBridge {
           host.state.status = "";
         }
         host.render();
+        restorePromptDraft(prompt);
         return;
       }
       host.setAbort(null);
-      revokePendingPreviews(pending);
+      // Clear the chips before revoking their object URLs: otherwise the draft
+      // strip keeps pointing at dead blob URLs until the next repaint.
       host.state.pendingAttachments = [];
+      host.render();
+      revokePendingPreviews(pending);
     }
 
     await appendMessage(conversationId, {

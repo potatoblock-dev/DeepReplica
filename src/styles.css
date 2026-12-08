@@ -1519,6 +1519,29 @@ html[data-theme="light"] .ctx-legend-label {
   background: rgba(127, 127, 127, 0.18);
 }
 
+/* Full-window hint while OS files are dragged over the chat. */
+#app.is-file-dragging::after {
+  content: "松开以添加附件";
+  position: fixed;
+  inset: 12px;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px dashed var(--accent);
+  border-radius: 18px;
+  background: rgba(77, 107, 254, 0.14);
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+#app.is-file-dragging .composer-card {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(77, 107, 254, 0.18);
+}
+
 .msg-attach-row {
   display: flex;
   flex-wrap: wrap;

@@ -136,6 +136,128 @@ export function bindAppEvents(host: ActionHost): void {
     });
   }
 
+  /** True when a drag payload carries OS files rather than selected text. */
+  function dragHasFiles(event: DragEvent): boolean {
+    return Array.from(event.dataTransfer?.types ?? []).includes("Files");
+  }
+
+  /** True when the draft composer is visible and can accept dropped or pasted files. */
+  function canStageFiles(): boolean {
+    return (
+      !host.state.streaming &&
+      !host.state.settingsOpen &&
+      Boolean(host.root.querySelector('[data-role="composer"] textarea'))
+    );
+  }
+
+  /** Extracts File objects from a paste payload (screenshots, copied files). */
+  function clipboardFiles(data: DataTransfer | null): File[] {
+    if (!data) {
+      return [];
+    }
+    const direct = Array.from(data.files);
+    if (direct.length > 0) {
+      return direct;
+    }
+    const out: File[] = [];
+    for (const item of Array.from(data.items)) {
+      if (item.kind !== "file") {
+        continue;
+      }
+      const file = item.getAsFile();
+      if (file) {
+        out.push(file);
+      }
+    }
+    return out;
+  }
+
+  /**
+   * One-time drag wiring: dropping OS files anywhere over the chat stages them.
+   * A window-level guard stops the browser from navigating to the dropped file
+   * when the pointer is outside the shell.
+   */
+  function ensureFileDropTarget(): void {
+    if (host.root.dataset.fileDrop === "1") {
+      return;
+    }
+    host.root.dataset.fileDrop = "1";
+    /** Counts nested dragenter/dragleave pairs so the hint does not flicker. */
+    let depth = 0;
+    /** Clears the drop hint and the watchdog in one place. */
+    let watchdog = 0;
+    /** Hides the drop hint and forgets nesting state. */
+    const clearDrop = (): void => {
+      depth = 0;
+      window.clearTimeout(watchdog);
+      watchdog = 0;
+      host.root.classList.remove("is-file-dragging");
+    };
+    /**
+     * Shows the hint and re-arms a watchdog. Some browsers never fire `dragleave`
+     * when the pointer leaves the window or the drag is cancelled, so a silent
+     * drag must expire on its own instead of leaving the overlay stuck.
+     */
+    const markDrag = (): void => {
+      host.root.classList.add("is-file-dragging");
+      window.clearTimeout(watchdog);
+      watchdog = window.setTimeout(clearDrop, 1000);
+    };
+
+    host.root.addEventListener("dragenter", (event) => {
+      if (!dragHasFiles(event) || !canStageFiles()) {
+        return;
+      }
+      event.preventDefault();
+      depth += 1;
+      markDrag();
+    });
+    host.root.addEventListener("dragover", (event) => {
+      if (!dragHasFiles(event) || !canStageFiles()) {
+        return;
+      }
+      event.preventDefault();
+      if (event.dataTransfer) {
+        event.dataTransfer.dropEffect = "copy";
+      }
+      markDrag();
+    });
+    host.root.addEventListener("dragleave", () => {
+      depth = Math.max(0, depth - 1);
+      if (depth === 0) {
+        clearDrop();
+      }
+    });
+    host.root.addEventListener("drop", (event) => {
+      // Read `files` instead of `types`: an empty type list must still block the
+      // browser's default "open the dropped file" navigation.
+      const files = event.dataTransfer?.files;
+      if (!files?.length) {
+        return;
+      }
+      event.preventDefault();
+      clearDrop();
+      if (!canStageFiles()) {
+        return;
+      }
+      void addPendingFiles(files);
+    });
+    window.addEventListener("dragover", (event) => {
+      if (dragHasFiles(event)) {
+        event.preventDefault();
+      }
+    });
+    window.addEventListener("drop", (event) => {
+      if (!event.dataTransfer?.files?.length) {
+        return;
+      }
+      event.preventDefault();
+      clearDrop();
+    });
+    // Escape / cancelled drags fire dragend with no matching drop.
+    window.addEventListener("dragend", clearDrop);
+  }
+
   /** Wires click and form handlers after each host.render. */
   function bindEvents(): void {
     ensureCopyDelegation();
@@ -143,6 +265,7 @@ export function bindAppEvents(host: ActionHost): void {
     ensureUsageChartTooltip(host.root);
     ensureUsageRangeDelegation();
     ensureContextToggleDelegation();
+    ensureFileDropTarget();
     if (host.state.deleteAllStep > 0) {
       const onKey = (event: KeyboardEvent): void => {
         if (event.key !== "Escape" || host.state.deleteAllBusy) {
@@ -210,6 +333,15 @@ export function bindAppEvents(host: ActionHost): void {
     form?.addEventListener("submit", (event) => {
       event.preventDefault();
       void host.stream.sendMessage(form);
+    });
+
+    form?.addEventListener("paste", (event) => {
+      const files = clipboardFiles(event.clipboardData);
+      if (files.length === 0) {
+        return;
+      }
+      event.preventDefault();
+      void addPendingFiles(files);
     });
 
     const textarea = form?.querySelector<HTMLTextAreaElement>("textarea");
@@ -285,8 +417,8 @@ export function bindAppEvents(host: ActionHost): void {
     host.state.pendingAttachments = [];
   }
 
-  /** Stages selected files into pendingAttachments with soft limits and Chinese errors. */
-  async function addPendingFiles(fileList: FileList | null): Promise<void> {
+  /** Stages selected, pasted or dropped files with soft limits and Chinese errors. */
+  async function addPendingFiles(fileList: FileList | File[] | null): Promise<void> {
     if (!fileList?.length || host.state.streaming) {
       return;
     }
@@ -294,7 +426,7 @@ export function bindAppEvents(host: ActionHost): void {
     const errors: string[] = [];
     for (const file of Array.from(fileList)) {
       if (next.length >= MAX_PENDING_ATTACHMENTS) {
-        errors.push(`单次最多添加 ${MAX_PENDING_ATTACHMENTS} 个附件`);
+        errors.push(`最多同时添加 ${MAX_PENDING_ATTACHMENTS} 个附件`);
         break;
       }
       const created = await createPendingAttachment(file);

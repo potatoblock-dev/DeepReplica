@@ -61,6 +61,61 @@ export function renderDeleteAllModal(state: Pick<AppState, "deleteAllStep" | "de
       </div>`;
 }
 
+/** DeepSeek-style centered confirm dialog for archive import (overwrites history). */
+export function renderImportModal(
+  state: Pick<AppState, "importStep" | "importBusy" | "importSummary" | "importFileName">,
+): string {
+  if (state.importStep === 0) {
+    return "";
+  }
+  const busy = state.importBusy;
+  const summary = state.importSummary;
+  const summaryText = summary
+    ? `${summary.sessions} 个对话 · ${summary.messages} 条消息 · ${summary.images} 张图片`
+    : "—";
+  return `
+      <div class="ds-modal-overlay" data-action="import-cancel" aria-hidden="false">
+        <div
+          class="ds-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="import-history-title"
+          data-role="import-modal"
+        >
+          <div class="ds-modal-header">
+            <h2 id="import-history-title" class="ds-modal-title">导入对话？</h2>
+            <button
+              type="button"
+              class="ds-modal-close"
+              data-action="import-cancel"
+              title="关闭"
+              aria-label="关闭"
+              ${busy ? "disabled" : ""}
+            >×</button>
+          </div>
+          <div class="ds-modal-body">
+            <p class="ds-modal-file">${escapeHtml(state.importFileName || "归档文件")}</p>
+            <p class="ds-modal-summary">${escapeHtml(summaryText)}</p>
+            <p>导入会清空本机全部对话并替换为归档内容，密钥与设置不受影响。此操作不可恢复。</p>
+          </div>
+          <div class="ds-modal-footer" aria-busy="${busy}">
+            <button
+              type="button"
+              class="ds-btn ds-btn-outlined"
+              data-action="import-cancel"
+              ${busy ? "disabled" : ""}
+            >取消</button>
+            <button
+              type="button"
+              class="ds-btn ds-btn-danger"
+              data-action="import-confirm"
+              ${busy ? "disabled" : ""}
+            >${busy ? "导入中…" : "覆盖导入"}</button>
+          </div>
+        </div>
+      </div>`;
+}
+
 /** Builds full-window settings page HTML (left categories, right content). */
 export function renderSettingsPageHtml(state: AppState): string {
   const activeTab = SETTINGS_TABS.find((t) => t.id === state.settingsTab);
@@ -92,5 +147,6 @@ export function renderSettingsPageHtml(state: AppState): string {
         </main>
       </div>
       ${renderDeleteAllModal(state)}
+      ${renderImportModal(state)}
     `;
 }

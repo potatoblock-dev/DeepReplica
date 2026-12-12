@@ -7,6 +7,7 @@ import {
   themeSystemIconSvg,
 } from "./icons";
 import { PLATFORM_USAGE_URL } from "./settingsNav";
+import { maskApiKey, readApiKeyDraft } from "./apiKeyField";
 import {
   formatCny,
   formatTokens,
@@ -17,12 +18,11 @@ import {
 /** Renders one settings category panel for the right-hand content area. */
 export function renderSettingsSection(state: AppState): string {
   if (state.settingsTab === "api") {
-    const keyPlaceholder = state.keyPresent
-      ? "已保存（输入新值可覆盖）"
-      : "请输入 API Key";
     const keyHint = state.keyPresent
-      ? "当前已保存加密 API key，写入本机 IndexedDB（AES-256-GCM）。"
+      ? "已保存。字段显示开头 4 位与末尾 4 位，便于核对；输入新值可覆盖。"
       : "尚未配置 API key；密钥不会进入 localStorage。";
+    const draftMask = readApiKeyDraft();
+    const keyValue = draftMask ? maskApiKey(draftMask) : state.apiKeyPreview;
     return `
       <div class="settings-stack" data-role="settings-panel">
         <header class="settings-page-head">
@@ -35,11 +35,13 @@ export function renderSettingsSection(state: AppState): string {
             <div class="settings-cell-label">API Key</div>
             <div class="settings-pill-field">
               <input
-                type="password"
+                type="text"
                 name="apiKey"
                 autocomplete="off"
+                autocapitalize="off"
                 spellcheck="false"
-                placeholder="${keyPlaceholder}"
+                placeholder="请输入 API Key"
+                value="${escapeHtml(keyValue)}"
               />
             </div>
             <p class="settings-cell-hint">${keyHint}</p>
@@ -135,7 +137,7 @@ export function renderSettingsSection(state: AppState): string {
           <h2>数据管理</h2>
           <p>余额来自 DeepSeek 官方接口；柱状图与请求/Tokens 为本机对话账本（估算消费，非平台账单）。</p>
         </header>
-        ${renderUsageRangeSwitch(state.usageRange)}
+        ${renderUsageRangeSwitch(state.usageRange, state.usageRangeOpen)}
         <div class="usage-summary">
           <div class="usage-metric">
             <div class="usage-metric-label">余额</div>
@@ -193,6 +195,42 @@ export function renderSettingsSection(state: AppState): string {
     return `
       <div class="settings-stack">
         <div class="settings-cells">
+          <div class="settings-cell settings-cell-row">
+            <div class="settings-cell-copy">
+              <div class="settings-cell-label">导出全部对话</div>
+              <p class="settings-cell-hint">打包为 DeepSeek 官方格式 zip，可在官方 demo / 网页端导入。</p>
+            </div>
+            <div class="settings-cell-actions">
+              <button
+                type="button"
+                class="settings-btn settings-btn-primary"
+                data-action="export-history"
+                title="导出全部对话"
+                ${state.transferBusy ? "disabled" : ""}
+              >${state.transferBusy ? "打包中…" : "导出"}</button>
+            </div>
+          </div>
+          <div class="settings-cell settings-cell-row">
+            <div class="settings-cell-copy">
+              <div class="settings-cell-label">导入对话</div>
+              <p class="settings-cell-hint">读取官方 zip 归档；确认后会替换本机全部对话。</p>
+            </div>
+            <div class="settings-cell-actions">
+              <button
+                type="button"
+                class="settings-btn"
+                data-action="import-history"
+                title="导入对话"
+                ${state.importBusy ? "disabled" : ""}
+              >${state.importBusy ? "导入中…" : "导入"}</button>
+              <input
+                type="file"
+                data-role="import-input"
+                accept=".zip,application/zip"
+                hidden
+              />
+            </div>
+          </div>
           <div class="settings-cell settings-cell-row">
             <div class="settings-cell-copy">
               <div class="settings-cell-label">删除全部对话</div>
@@ -263,17 +301,21 @@ export function renderSettingsSection(state: AppState): string {
     return `
       <div class="settings-stack">
         <div class="settings-cells">
-          <label class="settings-cell settings-cell-row settings-toggle-cell">
+          <div
+            class="settings-cell settings-cell-row settings-toggle-cell"
+            role="switch"
+            tabindex="0"
+            aria-checked="${state.settings.autoCollapseThinking}"
+            data-action="toggle-auto-collapse"
+          >
             <div class="settings-cell-copy">
               <div class="settings-cell-label">思考内容自动折叠</div>
               <p class="settings-cell-hint">启用后，思考完毕自动折叠思考链。</p>
             </div>
-            <input
-              type="checkbox"
-              data-action="toggle-auto-collapse"
-              ${state.settings.autoCollapseThinking ? "checked" : ""}
-            />
-          </label>
+            <span class="settings-switch ${state.settings.autoCollapseThinking ? "is-on" : ""}" aria-hidden="true">
+              <span class="settings-switch-knob"></span>
+            </span>
+          </div>
         </div>
       </div>`;
   }

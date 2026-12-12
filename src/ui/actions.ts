@@ -3,6 +3,7 @@ import {
   deleteAllConversations,
   deleteConversation,
   findMessage,
+  listConversations,
   renameConversation,
   setActiveLeaf,
   type Conversation,
@@ -17,6 +18,20 @@ import {
   MAX_PENDING_ATTACHMENTS,
   revokePendingPreviews,
 } from "./attachments";
+import { buildHistoryArchive, downloadArchive } from "../history/exportArchive";
+import {
+  commitImport,
+  prepareImport,
+  type PreparedImport,
+} from "../history/importArchive";
+import { clearFiles } from "../store/files";
+import { bindApiKeyMask, clearApiKeyDraft } from "./apiKeyField";
+
+/**
+ * Parsed archive awaiting overwrite confirmation.
+ * Module scope so it survives the re-render that recreates the action bindings.
+ */
+let preparedImport: PreparedImport | null = null;
 import { ensureCitationPopover } from "./citationPopover";
 import { formatTemperature } from "./composer";
 import { decodeCodeAttr } from "./markdown";
@@ -114,25 +129,44 @@ export function bindAppEvents(host: ActionHost): void {
     });
   }
 
-  /**
-   * One-time change delegation for the usage time-range select.
-   * Avoids handleAction.preventDefault (which can break native selects)
-   * and survives full settings re-renders.
-   */
+  /** Closes the usage-range menu when a click lands outside it or Escape is pressed. */
   function ensureUsageRangeDelegation(): void {
     if (host.root.dataset.usageRangeDelegate === "1") {
       return;
     }
     host.root.dataset.usageRangeDelegate = "1";
-    host.root.addEventListener("change", (event) => {
-      const select = (event.target as HTMLElement | null)?.closest?.("select[data-role='usage-range']");
-      if (!(select instanceof HTMLSelectElement) || !host.root.contains(select)) {
+    host.root.addEventListener("click", (event) => {
+      if (!host.state.usageRangeOpen) {
         return;
       }
-      const value = select.value;
-      if (value === "today" || value === "7d" || value === "30d") {
-        void host.applyUsageRange(value);
+      // The trigger's own click re-renders before this bubbles, so test the original node.
+      if (event.target instanceof Element && event.target.closest("[data-role='usage-range']")) {
+        return;
       }
+      host.state.usageRangeOpen = false;
+      if (host.root.querySelector("[data-role='usage-range']")) {
+        host.render();
+      }
+    });
+    host.root.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" || !host.state.usageRangeOpen) {
+        return;
+      }
+      host.state.usageRangeOpen = false;
+      host.render();
+    });
+  }
+
+  /** Lets the auto-collapse switch respond to Enter and Space as well as click. */
+  function bindSwitchKeys(): void {
+    host.root.querySelectorAll<HTMLElement>('[role="switch"][data-action]').forEach((el) => {
+      el.addEventListener("keydown", (event) => {
+        if (event.key !== "Enter" && event.key !== " ") {
+          return;
+        }
+        event.preventDefault();
+        void handleAction(el.dataset.action, el.dataset.id, event, el);
+      });
     });
   }
 
@@ -264,14 +298,24 @@ export function bindAppEvents(host: ActionHost): void {
     ensureCitationPopover(host.root);
     ensureUsageChartTooltip(host.root);
     ensureUsageRangeDelegation();
+    bindSwitchKeys();
+    const apiKeyInput = host.root.querySelector<HTMLInputElement>('input[name="apiKey"]');
+    if (apiKeyInput) {
+      bindApiKeyMask(apiKeyInput);
+    }
     ensureContextToggleDelegation();
     ensureFileDropTarget();
-    if (host.state.deleteAllStep > 0) {
+    if (host.state.deleteAllStep > 0 || host.state.importStep > 0) {
       const onKey = (event: KeyboardEvent): void => {
-        if (event.key !== "Escape" || host.state.deleteAllBusy) {
+        if (
+          event.key !== "Escape" ||
+          host.state.deleteAllBusy ||
+          host.state.importBusy
+        ) {
           return;
         }
         host.state.deleteAllStep = 0;
+        resetImport();
         host.render();
       };
       window.addEventListener("keydown", onKey, { once: true });
@@ -361,6 +405,13 @@ export function bindAppEvents(host: ActionHost): void {
       attachInput.value = "";
     });
 
+    const importInput = host.root.querySelector<HTMLInputElement>('[data-role="import-input"]');
+    importInput?.addEventListener("change", () => {
+      const file = importInput.files?.[0];
+      importInput.value = "";
+      void stageImportFile(file);
+    });
+
     const tempSlider = host.root.querySelector<HTMLInputElement>('[data-role="temperature-slider"]');
     const tempInput = host.root.querySelector<HTMLInputElement>('[data-role="temperature-input"]');
     /** Keeps slider and number field in sync without a full shell re-host.render. */
@@ -442,6 +493,96 @@ export function bindAppEvents(host: ActionHost): void {
       host.state.status = "";
     }
     host.render();
+  }
+
+  /** Packages every stored conversation into a v3 archive and downloads it. */
+  async function exportHistory(): Promise<void> {
+    if (host.state.transferBusy) {
+      return;
+    }
+    host.state.transferBusy = true;
+    host.state.error = "";
+    host.state.status = "";
+    host.render();
+    try {
+      const conversations = await listConversations();
+      if (conversations.every((conversation) => conversation.messages.length === 0)) {
+        host.state.error = "没有可导出的对话";
+        return;
+      }
+      downloadArchive(buildHistoryArchive(conversations));
+      host.state.status = `已导出 ${conversations.length} 个对话`;
+    } catch (err) {
+      host.state.error = err instanceof Error ? err.message : "导出失败";
+    } finally {
+      host.state.transferBusy = false;
+      host.render();
+    }
+  }
+
+  /** Parses a chosen archive and opens the overwrite confirmation dialog. */
+  async function stageImportFile(file: File | undefined): Promise<void> {
+    if (!file || host.state.importBusy) {
+      return;
+    }
+    host.state.importBusy = true;
+    host.state.error = "";
+    host.state.status = "";
+    host.render();
+    try {
+      preparedImport = await prepareImport(file);
+      host.state.importSummary = preparedImport.summary;
+      host.state.importFileName = preparedImport.fileName;
+      host.state.importStep = 1;
+    } catch (err) {
+      preparedImport = null;
+      host.state.importSummary = null;
+      host.state.importFileName = "";
+      host.state.importStep = 0;
+      host.state.error = err instanceof Error ? err.message : "导入失败";
+    } finally {
+      host.state.importBusy = false;
+      host.render();
+    }
+  }
+
+  /** Clears the import dialog and drops the parsed archive. */
+  function resetImport(): void {
+    preparedImport = null;
+    host.state.importStep = 0;
+    host.state.importSummary = null;
+    host.state.importFileName = "";
+  }
+
+  /** Replaces all local history with the parsed archive. */
+  async function confirmImport(): Promise<void> {
+    const prepared = preparedImport;
+    if (!prepared || host.state.importBusy) {
+      return;
+    }
+    host.state.importBusy = true;
+    host.state.error = "";
+    host.render();
+    host.abortStream();
+    host.state.streaming = false;
+    try {
+      await commitImport(prepared);
+      const imported = prepared.summary.sessions;
+      resetImport();
+      host.state.activeId = null;
+      host.state.renamingId = null;
+      host.state.editingMessageId = null;
+      host.thinkingOpen.clear();
+      clearPendingAttachments();
+      await host.refreshList();
+      host.state.status = `已导入 ${imported} 个对话`;
+    } catch (err) {
+      host.state.error = err instanceof Error ? err.message : "导入失败";
+      host.state.status = "";
+    } finally {
+      host.state.importBusy = false;
+      host.render();
+    }
   }
 
   /** Persists a sidebar rename, or cancels when the title is unchanged empty after trim rules. */
@@ -556,6 +697,7 @@ export function bindAppEvents(host: ActionHost): void {
         host.state.streaming = false;
         try {
           await deleteAllConversations();
+          await clearFiles();
           host.state.activeId = null;
           host.state.renamingId = null;
           host.state.editingMessageId = null;
@@ -754,6 +896,45 @@ export function bindAppEvents(host: ActionHost): void {
         }
         return;
       }
+    if (action === "export-history") {
+        await exportHistory();
+        return;
+      }
+    if (action === "import-history") {
+        if (host.state.importBusy) {
+          return;
+        }
+        host.root.querySelector<HTMLInputElement>('[data-role="import-input"]')?.click();
+        return;
+      }
+    if (action === "import-cancel") {
+        if (host.state.importBusy) {
+          return;
+        }
+        // Ignore clicks that bubble from inside the dialog body.
+        if (el?.classList.contains("ds-modal-overlay") && event.target !== el) {
+          return;
+        }
+        resetImport();
+        host.render();
+        return;
+      }
+    if (action === "import-confirm") {
+        await confirmImport();
+        return;
+      }
+    if (action === "usage-range-toggle") {
+        host.state.usageRangeOpen = !host.state.usageRangeOpen;
+        host.render();
+        return;
+      }
+    if (action === "usage-range" && id) {
+        if (id === "today" || id === "7d" || id === "30d") {
+          host.state.usageRangeOpen = false;
+          await host.applyUsageRange(id);
+        }
+        return;
+      }
     if (action === "refresh-usage") {
         await host.refreshUsagePanel();
         return;
@@ -786,7 +967,9 @@ export function bindAppEvents(host: ActionHost): void {
       }
     if (action === "clear-key") {
         await clearApiKey();
+        clearApiKeyDraft();
         host.state.keyPresent = false;
+        host.state.apiKeyPreview = "";
         host.state.status = "已清除 API key";
         host.state.error = "";
         const formError = host.root.querySelector<HTMLElement>('[data-role="settings-form-error"]');

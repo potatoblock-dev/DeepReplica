@@ -54,6 +54,10 @@ function messagePayloadText(message: ChatMessage): string {
   const parts = [message.role, message.content];
   if (message.attachments?.length) {
     for (const att of message.attachments) {
+      // Attachments without a Files API id are skipped from the request payload.
+      if (!att.fileId) {
+        continue;
+      }
       parts.push(att.name, attachmentTokenPlaceholder(att.kind, att.size));
     }
   }
@@ -87,7 +91,7 @@ export function estimateContextUsage(input: {
   }
 
   const conversationText = input.messages
-    .filter((m) => m.role === "user" || m.role === "assistant")
+    .filter((m) => (m.role === "user" || m.role === "assistant") && !m.template)
     .map(messagePayloadText)
     .join("\n");
   const conversationTokens = estimateTokens(conversationText);

@@ -25,16 +25,21 @@ import { renderContextPanelHtml } from "./composer";
 import { mountMermaid } from "./mermaidMount";
 import { renderSettingsPageHtml } from "./settingsPage";
 import { createStreamBridge } from "./streamSession";
+import { maskApiKey } from "./apiKeyField";
 import { hasApiKey, loadApiKey } from "../vault/keyVault";
 
 /** Mounts the DeepReplica chat shell into the given root element. */
 export async function mountApp(root: HTMLElement): Promise<void> {
   const initialSettings = await loadSettings();
+  const keyPresent = await hasApiKey();
+  const storedKey = keyPresent ? await loadApiKey() : null;
   const state: AppState = {
     conversations: [],
     activeId: null,
     settings: initialSettings,
-    keyPresent: await hasApiKey(),
+    keyPresent,
+    apiKeyPreview: storedKey ? maskApiKey(storedKey) : "",
+    usageRangeOpen: false,
     settingsOpen: false,
     settingsTab: "api",
     settingsDrillIn: false,
@@ -57,6 +62,11 @@ export async function mountApp(root: HTMLElement): Promise<void> {
     settingsSaving: false,
     deleteAllStep: 0,
     deleteAllBusy: false,
+    importStep: 0,
+    importBusy: false,
+    importSummary: null,
+    importFileName: "",
+    transferBusy: false,
     pendingAttachments: [],
   };
 

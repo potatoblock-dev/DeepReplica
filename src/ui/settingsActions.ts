@@ -1,5 +1,6 @@
 import { verifyApiKey } from "../api/balance";
 import { saveSettings } from "../store/settings";
+import { clearApiKeyDraft, maskApiKey, readApiKeyDraft } from "./apiKeyField";
 import type { ActionHost } from "./appTypes";
 import { saveApiKey } from "../vault/keyVault";
 
@@ -13,7 +14,7 @@ export async function saveSettingsAction(host: ActionHost): Promise<void> {
   const baseInput = panel?.querySelector<HTMLInputElement>('input[name="apiBase"]');
   const saveBtn = panel?.querySelector<HTMLButtonElement>('[data-action="save-settings"]');
   const formError = panel?.querySelector<HTMLElement>('[data-role="settings-form-error"]');
-  const rawKey = keyInput?.value.trim() ?? "";
+  const rawKey = readApiKeyDraft();
   const nextBase = (baseInput?.value.trim() || host.state.settings.apiBase).replace(/\/$/, "");
 
   /** Shows/clears the inline API-form error without rebuilding the panel. */
@@ -68,12 +69,11 @@ export async function saveSettingsAction(host: ActionHost): Promise<void> {
   if (rawKey) {
     await saveApiKey(rawKey);
     host.state.keyPresent = true;
+    host.state.apiKeyPreview = maskApiKey(rawKey);
   }
+  clearApiKeyDraft();
   host.state.settingsSaving = false;
   host.state.status = rawKey ? "设置已保存，API Key 校验通过" : "设置已保存";
   host.state.error = "";
-  if (keyInput) {
-    keyInput.value = "";
-  }
   host.render();
 }

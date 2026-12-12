@@ -327,22 +327,44 @@ export function ensureUsageChartTooltip(root: HTMLElement): void {
   });
 }
 
-/** Builds a single list-style select for 今天 / 7天内 / 30天内. */
-export function renderUsageRangeSwitch(active: UsageRange): string {
-  const items: Array<{ id: UsageRange; label: string }> = [
-    { id: "today", label: "今天" },
-    { id: "7d", label: "7天内" },
-    { id: "30d", label: "30天内" },
-  ];
-  return `<label class="usage-range-field">
-    <span class="usage-range-label">时间范围</span>
-    <select class="usage-range-select" data-role="usage-range" aria-label="时间范围">
-      ${items
-        .map(
-          (item) =>
-            `<option value="${item.id}" ${active === item.id ? "selected" : ""}>${item.label}</option>`,
-        )
-        .join("")}
-    </select>
-  </label>`;
+const USAGE_RANGE_ITEMS: Array<{ id: UsageRange; label: string }> = [
+  { id: "today", label: "今天" },
+  { id: "7d", label: "7天内" },
+  { id: "30d", label: "30天内" },
+];
+
+/** Builds the in-page time-range menu (今天 / 7天内 / 30天内) instead of a native select. */
+export function renderUsageRangeSwitch(active: UsageRange, open: boolean): string {
+  const current = USAGE_RANGE_ITEMS.find((item) => item.id === active) ?? USAGE_RANGE_ITEMS[0];
+  const options = USAGE_RANGE_ITEMS.map(
+    (item) => `<button
+      type="button"
+      role="option"
+      class="usage-range-option ${item.id === current.id ? "is-active" : ""}"
+      aria-selected="${item.id === current.id}"
+      data-action="usage-range"
+      data-id="${item.id}"
+    >${item.label}</button>`,
+  ).join("");
+  return `<div class="usage-range-field">
+    <span class="usage-range-label" id="usage-range-label">时间范围</span>
+    <div class="usage-range-menu ${open ? "is-open" : ""}" data-role="usage-range">
+      <button
+        type="button"
+        class="usage-range-trigger"
+        data-action="usage-range-toggle"
+        aria-haspopup="listbox"
+        aria-expanded="${open}"
+        aria-labelledby="usage-range-label"
+      >
+        <span>${current.label}</span>
+        <svg class="usage-range-chevron" viewBox="0 0 12 12" aria-hidden="true">
+          <path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </button>
+      <div class="usage-range-popover" role="listbox" aria-label="时间范围" ${open ? "" : "hidden"}>
+        ${options}
+      </div>
+    </div>
+  </div>`;
 }

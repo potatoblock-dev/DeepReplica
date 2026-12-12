@@ -15,7 +15,10 @@ export type MessageAttachment = {
   mime: string;
   size: number;
   kind: "image" | "text" | "document";
-  fileId: string;
+  /** Files API id; empty after an archive import until the original is re-uploaded. */
+  fileId?: string;
+  /** IndexedDB `files` key holding the imported original bytes. */
+  localFileId?: string;
   purpose: "user_data" | "text_recognition";
   /** Compressed data URL for image bubble preview after reload. */
   previewDataUrl?: string;
@@ -36,6 +39,8 @@ export type ChatMessage = {
   reasoningEndedAt?: number;
   serverToolCalls?: ServerToolStep[];
   annotations?: ContentAnnotation[];
+  /** True for server template replies (error / refusal); excluded from API context. */
+  template?: boolean;
   /** True when the user stopped streaming mid-reply (eligible for 继续生成). */
   interrupted?: boolean;
   createdAt: number;
@@ -203,6 +208,52 @@ export async function deleteAllConversations(): Promise<void> {
   );
 }
 
+/**
+ * Replaces every conversation with `next` inside one readwrite transaction.
+ * A failed put aborts the transaction, so an archive import either lands whole
+ * or leaves the previous history untouched.
+ */
+export async function replaceAllConversations(next: Conversation[]): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction("conversations", "readwrite");
+  const store = tx.objectStore("conversations");
+  store.clear();
+  for (const conversation of next) {
+    store.put(conversation);
+  }
+  await new Promise<void>((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error("写入对话失败"));
+    tx.onabort = () => reject(tx.error ?? new Error("写入对话被中止"));
+  });
+}
+
+/**
+ * Persists a Files API id for an imported attachment after it is re-uploaded.
+ * Missing rows are ignored so a cleared history never resurrects old data.
+ */
+export async function patchAttachmentFileId(
+  conversationId: string,
+  messageId: string,
+  attachmentId: string,
+  fileId: string,
+): Promise<void> {
+  const conversation = await getConversation(conversationId);
+  if (!conversation) {
+    return;
+  }
+  const message = conversation.messages.find((m) => m.id === messageId);
+  const attachment = message?.attachments?.find((a) => a.id === attachmentId);
+  if (!message?.attachments || !attachment) {
+    return;
+  }
+  message.attachments = message.attachments.map((a) =>
+    a.id === attachmentId ? { ...a, fileId } : a,
+  );
+  conversation.updatedAt = Date.now();
+  await putConversation(conversation);
+}
+
 /** Renames a conversation and locks the title against API/truncation updates. */
 export async function renameConversation(
   conversationId: string,
@@ -288,6 +339,7 @@ export async function appendMessage(
     reasoningEndedAt: message.reasoningEndedAt,
     serverToolCalls: message.serverToolCalls,
     annotations: message.annotations,
+    template: message.template,
     interrupted: message.interrupted,
     createdAt: message.createdAt ?? Date.now(),
   };

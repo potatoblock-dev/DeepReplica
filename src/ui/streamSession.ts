@@ -15,6 +15,7 @@ import {
   findMessage,
   getActivePath,
   getConversation,
+  patchAttachmentFileId,
   setActiveLeaf,
   updateAssistant,
   type ChatMessage,
@@ -22,6 +23,7 @@ import {
   type MessageAttachment,
 } from "../store/conversations";
 import { normalizeTemperature } from "../store/settings";
+import { getFileBlob } from "../store/files";
 import { recordUsage } from "../store/usageLedger";
 import type { StreamBridge, StreamHost } from "./appTypes";
 import {
@@ -78,9 +80,15 @@ export function createStreamBridge(host: StreamHost): StreamBridge {
           parts.push({ type: "text", text: m.content });
         }
         for (const att of m.attachments) {
+          // Imported attachments without a Files API id were never re-uploaded.
+          if (!att.fileId) {
+            continue;
+          }
           parts.push({ type: "file", file_id: att.fileId });
         }
-        return { role: "user", content: parts };
+        if (parts.length > 0) {
+          return { role: "user", content: parts };
+        }
       }
       return { role: "user", content: m.content };
     }
@@ -109,7 +117,7 @@ export function createStreamBridge(host: StreamHost): StreamBridge {
     mode: "fresh" | "prefix",
   ): StreamChatMessage[] {
     const path = getActivePath(conversation).filter(
-      (m) => m.role === "user" || m.role === "assistant",
+      (m) => (m.role === "user" || m.role === "assistant") && !m.template,
     );
     if (mode === "prefix") {
       return path
@@ -376,12 +384,50 @@ export function createStreamBridge(host: StreamHost): StreamBridge {
     });
   }
 
+  /** Uploads imported originals that lack a Files API id and persists the result. */
+  async function ensureImportedUploads(
+    conversation: Conversation,
+    apiKey: string,
+  ): Promise<number> {
+    let failed = 0;
+    for (const message of getActivePath(conversation)) {
+      if (message.role !== "user" || !message.attachments?.length) {
+        continue;
+      }
+      for (const attachment of message.attachments) {
+        if (attachment.fileId || !attachment.localFileId) {
+          continue;
+        }
+        const blob = await getFileBlob(attachment.localFileId);
+        if (!blob) {
+          failed += 1;
+          continue;
+        }
+        try {
+          const file = new File([blob], attachment.name, {
+            type: attachment.mime || blob.type || "application/octet-stream",
+          });
+          const remote = await uploadFile({
+            apiBase: host.state.settings.apiBase,
+            apiKey,
+            file,
+            purpose: attachment.purpose,
+          });
+          attachment.fileId = remote.id;
+          await patchAttachmentFileId(conversation.id, message.id, attachment.id, remote.id);
+        } catch {
+          failed += 1;
+        }
+      }
+    }
+    return failed;
+  }
+
   /** Shared streaming loop for send / regenerate / continue / edit-resend. */
   async function runAssistantStream(opts: StreamRunOptions): Promise<void> {
     const { conversationId, assistantId, mode } = opts;
     host.state.error = "";
-    host.state.status = opts.statusLabel;
-    host.state.streaming = true;
+    host.state.status = opts.statusLabel;    host.state.streaming = true;
     if (assistantId) {
       host.thinkingOpen.set(assistantId, true);
     }
@@ -404,6 +450,9 @@ export function createStreamBridge(host: StreamHost): StreamBridge {
       host.render();
       return;
     }
+
+    // Re-upload originals that arrived with an imported archive before building history.
+    const skippedAttachments = await ensureImportedUploads(conversation, apiKey);
 
     const history = buildHistory(conversation, mode);
     const userTurns = getActivePath(conversation).filter((m) => m.role === "user").length;
@@ -565,6 +614,9 @@ export function createStreamBridge(host: StreamHost): StreamBridge {
       host.setAbort(null);
       host.state.streaming = false;
       await host.refreshList();
+      if (skippedAttachments > 0) {
+        host.state.error = `有 ${skippedAttachments} 个附件未能重新上传，本轮已跳过`;
+      }
       host.render();
     }
   }

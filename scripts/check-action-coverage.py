@@ -37,6 +37,8 @@ EXPECTED = {
     "settings-tab",
     "prompts-pane",
     "refresh-usage",
+    "usage-range",
+    "usage-range-toggle",
     "font-scale",
     "theme-mode",
     "toggle-auto-collapse",
@@ -45,6 +47,10 @@ EXPECTED = {
     "stop",
     "pick-attachment",
     "remove-attachment",
+    "export-history",
+    "import-history",
+    "import-cancel",
+    "import-confirm",
 }
 
 DELEGATED = {"copy-code", "copy-message", "toggle-context-usage"}

@@ -1,4 +1,5 @@
 import type { BalanceInfo } from "../api/balance";
+import type { ImportSummary } from "../history/importArchive";
 import type { AppSettings } from "../store/settings";
 import type { Conversation } from "../store/conversations";
 import type { UsageAggregate, UsageRange } from "../store/usageLedger";
@@ -81,6 +82,10 @@ export type AppState = {
   activeId: string | null;
   settings: AppSettings;
   keyPresent: boolean;
+  /** Saved key with only the first and last four characters visible. */
+  apiKeyPreview: string;
+  /** Whether the usage time-range menu is open. */
+  usageRangeOpen: boolean;
   settingsOpen: boolean;
   settingsTab: SettingsTab;
   /**
@@ -117,6 +122,16 @@ export type AppState = {
   deleteAllStep: 0 | 1 | 2;
   /** True while wipe + recreate runs after final confirm. */
   deleteAllBusy: boolean;
+  /** History import confirm dialog: 0 closed, 1 awaiting overwrite confirmation. */
+  importStep: 0 | 1;
+  /** True while an archive import is writing to IndexedDB. */
+  importBusy: boolean;
+  /** Summary of the parsed archive shown in the confirm dialog. */
+  importSummary: ImportSummary | null;
+  /** File name of the archive awaiting confirmation. */
+  importFileName: string;
+  /** True while the history archive is being packaged for download. */
+  transferBusy: boolean;
   /** Composer draft attachments (File stays in memory until upload). */
   pendingAttachments: PendingAttachment[];
 };

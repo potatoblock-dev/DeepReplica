@@ -11,6 +11,7 @@
 | 流式对话、深度思考、Web 搜索 / 读链与引用 | 代管用户的 API Key 或云端会话 |
 | Markdown、公式、代码高亮、Mermaid、复制 | 替代官方平台账单与账号体系 |
 | 多会话、重命名、编辑 / 重生成 / 续写、分支 | 强依赖自建业务服务器 |
+| 历史导入导出（官方 v3 ZIP，与 chat-demo / chat.deepseek.com 互导） | 云端备份或同步归档 |
 | 本机用量账本 + 开放平台余额查询 | 把隐私数据默认同步到云端 |
 
 功能对齐进度见 [`docs/roadmap-chat-demo-parity.md`](docs/roadmap-chat-demo-parity.md)。
@@ -19,7 +20,8 @@
 
 - Vite + TypeScript 静态 SPA
 - Chat Completions（含 thinking、tools、`title`、beta `prefix`）
-- IndexedDB：会话、设置、加密 vault、用量
+- IndexedDB：会话、设置、加密 vault、用量、导入的附件原件
+- 历史归档：`export_format_version: 3` ZIP（fflate，STORE）
 
 ## 本地运行
 
